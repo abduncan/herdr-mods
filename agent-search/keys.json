@@ -1,3 +1,3 @@
 {
-  "global": { "cmd-k": "mod.open:agent-search" }
+  "global": { "cmd-k": "mod.open:agent-search", "ctrl-shift-k": "mod.open:agent-search" }
 }

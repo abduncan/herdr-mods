@@ -1,9 +1,11 @@
-# Prints JSON: the Claude session behind process <pid>, its sub-agents and workflows.
-# Runs on the machine the agent is on (sent with `python3 -c`), reads ~/.claude only.
+// The agent-runs Python helper, shipped inside the mod so a renamed folder still finds it.
+export const RUNS_PY = String.raw`# Prints JSON: the Claude session behind process <pid>, its sub-agents and workflows.
+# Runs on the machine the agent is on (sent with 'python3 -c'), reads ~/.claude only.
 import glob, json, os, re, sys, time
 
 HOME = os.path.expanduser("~/.claude")
 ACTIVE_S = 600  # an unfinished agent silent longer than this is "stopped"
+SID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
 def load(path):
@@ -45,7 +47,7 @@ def tail(path, size=262144):
     return model, tool
 
 
-def agent(meta_path, done_ids=(), failed_ids=(), ended=False):
+def agent(meta_path, done_ids=(), failed_ids=(), ended=False, final={}):
     meta = load(meta_path) or {}
     log = meta_path[: -len(".meta.json")] + ".jsonl"
     aid = os.path.basename(log)[len("agent-"):-len(".jsonl")]
@@ -55,10 +57,13 @@ def agent(meta_path, done_ids=(), failed_ids=(), ended=False):
     except OSError:
         last = born = os.path.getmtime(meta_path)
     model, tool = tail(log)
-    if aid in failed_ids:
+    state_final = final.get(aid)
+    if state_final in ("error", "failed", "killed") or aid in failed_ids:
         state = "failed"
-    elif aid in done_ids or meta.get("finished"):
+    elif state_final == "done" or aid in done_ids or meta.get("finished"):
         state = "done"
+    elif state_final == "cancelled":
+        state = "stopped"
     elif ended or time.time() - last > ACTIVE_S:
         state = "stopped"
     else:
@@ -78,9 +83,11 @@ def agent(meta_path, done_ids=(), failed_ids=(), ended=False):
 
 def main(pid):
     s = load(os.path.join(HOME, "sessions", "%d.json" % pid))
-    if not s:
+    if not isinstance(s, dict):
         return {"error": "No Claude Code session record for this agent."}
-    sid = s["sessionId"]
+    sid = s.get("sessionId")
+    if not isinstance(sid, str) or not SID.fullmatch(sid):
+        return {"error": "No Claude Code session record for this agent."}
     found = glob.glob(os.path.join(HOME, "projects", "*", sid + ".jsonl"))
     if not found:
         return {"session": sid, "model": None, "groups": []}
@@ -109,6 +116,12 @@ def main(pid):
                         failed.add(j.get("agentId"))
         except OSError:
             pass
+        final = {}
+        progress = rec.get("workflowProgress")
+        if isinstance(progress, list):
+            for e in progress:
+                if isinstance(e, dict) and e.get("type") == "workflow_agent" and isinstance(e.get("agentId"), str):
+                    final[e["agentId"]] = e.get("state")
         name = rec.get("workflowName")
         if not name:
             for p in glob.glob(os.path.join(root, "workflows", "scripts", "*-" + rid + ".js")):
@@ -118,14 +131,16 @@ def main(pid):
         rec_path = os.path.join(root, "workflows", rid + ".json")
         newest = max([os.path.getmtime(p) for p in metas] or [0])
         ended = os.path.exists(rec_path) and os.path.getmtime(rec_path) >= newest
-        agents = [agent(p, done, failed, ended) for p in metas]
+        agents = [agent(p, done, failed, ended, final) for p in metas]
         agents.sort(key=lambda a: a["start"])
         if agents:
             groups.append({"id": rid, "name": name or rid, "agents": agents, "total": len(agents)})
 
     groups.sort(key=lambda g: (not any(a["state"] == "running" for a in g["agents"]),
                                -max(a["last"] for a in g["agents"])))
-    return {"session": sid, "model": tail(found[0])[0], "now": time.time(), "groups": groups[:15]}
+    return {"session": sid, "model": tail(found[0])[0], "now": time.time(),
+            "groups": groups[:15], "groupsTotal": len(groups)}
 
 
 print(json.dumps(main(int(sys.argv[1]))))
+`;

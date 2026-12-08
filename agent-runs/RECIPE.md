@@ -79,10 +79,13 @@ can't read shows its last `/` part, cut to 18 characters; no id shows "?".
   - Failed: a 7px dot in `blocked`.
   - Stopped: a 7px hollow ring, 1.5px `dim` border.
   - When not running, the duration is from start to the last write.
-- **What sets the status.** Failed: its workflow journal logged an error for
-  it. Done: the journal logged its result, or Claude Code marked it finished.
-  Stopped: its workflow run has ended, or its transcript has been silent for
-  10 minutes. Otherwise: running.
+- **What sets the status.** Failed: the ended run's record lists it as
+  error, failed or killed. Done: the record lists it as done, the journal
+  logged its result, or Claude Code marked it finished. Stopped: the record
+  lists it as cancelled, its workflow run has ended, or its transcript has
+  been silent for 10 minutes. Otherwise: running. A run still going has no
+  record yet, so a sub-agent that fails mid-run shows as running or stopped
+  until the run ends.
 - **Order.** Groups with something running come first, then the most recently
   active. Inside a group, running rows come first. After that, "Sub-agents" is
   newest first and workflow groups are in start order.
@@ -92,7 +95,7 @@ can't read shows its last `/` part, cut to 18 characters; no id shows "?".
 
 ## Built from
 
-- One folder, `mods/agent-runs/`: `mod.json`, `main.js`, `runs.py`. No layout,
+- One folder, `mods/agent-runs/`: `mod.json`, `main.js`, `runs-helper.js`. No layout,
   no `keys.json`, no art of its own.
 - `mod.json`:
   ```json
@@ -108,31 +111,35 @@ can't read shows its last `/` part, cut to 18 characters; no id shows "?".
   (optional header text), `overlay` (set by Herdr, passed to `closeOverlay`).
 - `main.js`: a `View` from `gpui-kit` with `div` and `svg`; `v_flex` and
   `h_flex` from `gpui-base`. From `herdr`: `props`, `focused`, `agents`,
-  `checking`, `hc`, `exec`, `readTextFile`, `appHome`, `closeOverlay`, `theme`.
+  `checking`, `hc`, `exec`, `closeOverlay`, `theme`.
 - `init`: the address is `props().agent ?? focused().agent`. Return before any
   timer when `checking()`. Else `cx.timer.every(4000, …)` plus one read now.
   Each read runs in `cx.spawn` behind a busy flag:
   1. `hc(["get", address, "--json"])` → `foreground.pid`.
-  2. `readTextFile(appHome() + "/mods/agent-runs/runs.py")`, once, kept.
-  3. `exec("python3", ["-c", source, String(pid)], { on: machine, timeout: 20000 })`.
+  2. The helper's source: `import { RUNS_PY } from "./runs-helper.js"`.
+  3. `exec("python3", ["-c", RUNS_PY, String(pid)], { on: machine, timeout: 20000 })`.
      `machine` is the part of the address before `/`, else null (this machine).
   4. Parse stdout as JSON. An `error` field becomes the note.
 - The title falls back through `agents()` (find by `address`, then
   `space_name` and `tab_name`).
-- `runs.py` (Python 3, standard library only) takes the pid and prints
-  `{session, model, now, groups: [{id, name, total, agents: [{id, label, type, phase, model, state, tool, start, last}]}]}`
+- `runs-helper.js` holds the Python as `` export const RUNS_PY = String.raw`…` ``
+  (Python 3, standard library only). It takes the pid and prints
+  `{session, model, now, groupsTotal, groups: [{id, name, total, agents: [{id, label, type, phase, model, state, tool, start, last}]}]}`
   or `{error}`. It reads, under `~/.claude` on the agent's machine:
-  - `sessions/<pid>.json` → `sessionId`.
+  - `sessions/<pid>.json` → `sessionId`. A record that isn't an object, or a
+    `sessionId` not matching `[A-Za-z0-9_-]{1,128}`, gives `{error}`.
   - `projects/*/<sessionId>.jsonl`: the main transcript. Its path without
     `.jsonl` is the session folder.
   - `<session>/subagents/agent-*.meta.json` and the `.jsonl` beside each: the
     direct sub-agents. Meta fields: `description`, `agentType`,
     `workflowPhase`, `model`, `finished`.
   - `<session>/subagents/workflows/wf_*/agent-*.meta.json` and that folder's
-    `journal.jsonl` (lines `{type, agentId}`; `result` is done, `error` or
-    `failed` is failed).
-  - `<session>/workflows/<run id>.json`: `workflowName`. Its modified time,
-    if not older than the newest agent meta, means the run ended.
+    `journal.jsonl` (lines `{type, agentId}`; `result` is done).
+  - `<session>/workflows/<run id>.json`, written when the run ends:
+    `workflowName`, and `workflowProgress` entries `{type: "workflow_agent",
+    agentId, state}`. The last state per agent wins: `error`, `failed` and
+    `killed` are failed, `done` is done, `cancelled` is stopped. Its modified
+    time, if not older than the newest agent meta, means the run ended.
   - `<session>/workflows/scripts/<name>-<run id>.js`: the name when the
     record has none. Else the run id is the name.
   - The last 256 KiB of each transcript: the newest `"type": "assistant"`
@@ -151,7 +158,7 @@ can't read shows its last `/` part, cut to 18 characters; no id shows "?".
 ## Watch out
 
 - **It runs programs and reads outside its folder.** Every 4 seconds while
-  open it runs `hc get` and `python3`. `runs.py` reads `~/.claude` on the
+  open it runs `hc get` and `python3`. The helper reads `~/.claude` on the
   agent's machine. It writes nothing and makes no network requests of its
   own; for an agent on another machine, Herdr's `exec` runs `python3` there.
 - **Claude Code's record formats are internal.** The session records,
@@ -159,9 +166,10 @@ can't read shows its last `/` part, cut to 18 characters; no id shows "?".
   format. A Claude Code update can move or rename them and break this mod,
   sometimes quietly (a wrong status instead of an error).
 - It needs `python3` on the agent's machine.
-- `runs.py` goes over as `python3 -c`, so it must stay one self-contained
-  script. Its path is fixed to `mods/agent-runs/`: rename the folder and change
-  the path in `main.js` too.
+- The Python goes over as `python3 -c`, so it must stay one self-contained
+  script. It lives in a JS module imported relatively, so renaming the folder
+  doesn't break it (change the palette entry in `mod.json` too). The module is
+  a `String.raw` template: no backtick and no `${` in the Python.
 - Claude Code only. The palette entry does not check the program; anything
   else gets "No Claude Code session record for this agent." The session record
   is keyed by Claude Code's own pid, so Claude must be the terminal's
@@ -174,9 +182,10 @@ can't read shows its last `/` part, cut to 18 characters; no id shows "?".
   scrolling elements need an `.id(…)`.
 - Spin with `.spin(900)`, never a redraw timer. Guard the timer with
   `checking()` so `herdr-app check` runs no Python.
-- Limits: at most 15 groups. "Sub-agents" lists at most 40 rows (running, then
-  newest), but its "total" counts all of them; its model mix counts only the 40
-  listed. Workflow groups are not capped. Each read opens the last 256 KiB of
+- Limits: at most 15 groups; past that a dim "N older runs not shown" line
+  ends the list. "Sub-agents" lists at most 40 rows (running, then newest),
+  ending in a dim "Showing 40 of N" line; its "total" counts all of them, its
+  model mix only the 40 listed. Workflow groups are not capped. Each read opens the last 256 KiB of
   every sub-agent transcript in the session, listed or not. `exec` times out
   at 20 s.
 - After a failed read, the last list stays on screen under the error note.
@@ -205,6 +214,10 @@ can't read shows its last `/` part, cut to 18 characters; no id shows "?".
 - Run a workflow: a group named after it appears, with phases on the rows and
   the per-model mix under its name.
 - Clicking a group header folds it and flips the chevron.
+- A session with more than 40 direct sub-agents ends the open "Sub-agents"
+  group with a dim "Showing 40 of N" line.
+- A finished workflow whose record marks an agent `error` or `killed` shows
+  that row with a `blocked` dot and "1 failed" in the group header.
 - For an agent on another machine, the machine name shows in the title bar and
   the rows fill in.
 - Opened (with `props.agent`) on a terminal not running Claude Code, it shows

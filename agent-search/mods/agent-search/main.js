@@ -3,7 +3,8 @@
 // other agents). Type to search, ↑/↓ and Enter to go there, Esc to leave.
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { agents, appHome, checking, closeOverlay, exec, hc, keys, layoutOptions, props, readTextFile, run, shared, spaces, theme, window } from "herdr";
+import { agents, checking, closeOverlay, exec, hc, keys, layoutOptions, props, run, shared, spaces, theme, window } from "herdr";
+import { SEARCH_PY } from "./search-helper.js";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 const NAME_LIMIT = 8;
@@ -124,7 +125,7 @@ export default class AgentSearch extends View {
     // Look up each Claude agent's process and build the index while you type.
     cx.spawn(async cx => {
       try {
-        this.source = await readTextFile(`${appHome()}/mods/agent-search/search.py`);
+        this.source = SEARCH_PY;
         await this.lookup();
       } catch (e) {
         this.error = String(e?.message ?? e);
