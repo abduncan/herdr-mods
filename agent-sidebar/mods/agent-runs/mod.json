@@ -1,0 +1,20 @@
+{
+ "place": "none",
+ "title": "Sub-agents",
+ "palette": [
+  {
+   "title": "Sub-agents and workflows (focused agent)",
+   "command": "mod.open",
+   "args": {
+    "name": "agent-runs"
+   },
+   "words": "workflow model subagent"
+  }
+ ],
+ "overlay": {
+  "kind": "window",
+  "width": 480,
+  "height": 520,
+  "key": "agent-runs"
+ }
+}

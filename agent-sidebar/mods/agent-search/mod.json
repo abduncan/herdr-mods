@@ -1,0 +1,8 @@
+{
+ "place": "none",
+ "title": "Search agents",
+ "palette": [
+  { "title": "Search agents and what was said", "command": "mod.open", "args": { "name": "agent-search" }, "words": "find transcript conversation chat claude" }
+ ],
+ "overlay": { "kind": "popup", "at": "top", "offset": 40, "width": 720, "height": 0.7 }
+}
