@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+node_modules/
+.DS_Store
+# Herdr generates these against the installed runtime.
+gpui-kit.d.ts
+jsconfig.json

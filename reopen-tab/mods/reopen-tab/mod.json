@@ -1,0 +1,11 @@
+{
+  "place": "none",
+  "title": "Reopen closed tab",
+  "palette": [
+    {
+      "title": "Reopen closed tab",
+      "command": "reopen-tab.reopen",
+      "words": "undo restore closed tab"
+    }
+  ]
+}
