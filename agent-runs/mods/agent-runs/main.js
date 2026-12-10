@@ -1,7 +1,8 @@
 // A floating window: one agent's sub-agents and workflows, and the model each runs on.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, appHome, checking, closeOverlay, exec, focused, hc, props, readTextFile, theme } from "herdr";
+import { agents, checking, closeOverlay, exec, focused, hc, props, theme } from "herdr";
+import { RUNS_PY } from "./runs-helper.js";
 
 const MODEL_COLORS = { fable: "#c58af9", opus: "#e8a15a", sonnet: "#6cb6ff", haiku: "#7fc98f" };
 
@@ -40,7 +41,7 @@ export default class AgentRuns extends View {
         const got = await hc(["get", this.address, "--json"]);
         const pid = got.code === 0 ? JSON.parse(got.stdout).foreground?.pid : null;
         if (!pid) throw new Error("Claude isn't running in this terminal.");
-        this.source ??= await readTextFile(`${appHome()}/mods/agent-runs/runs.py`);
+        this.source ??= RUNS_PY;
         const machine = this.address.includes("/") ? this.address.split("/")[0] : null;
         const out = await exec("python3", ["-c", this.source, String(pid)], { on: machine, timeout: 20000 });
         if (out.code !== 0) throw new Error(out.stderr.trim().split("\n").pop() || "Couldn't read the session.");
@@ -110,7 +111,11 @@ export default class AgentRuns extends View {
         .child([...mix].map(([name, n]) => `${n}× ${name}`).join("   ")));
     // Running first inside a group, then in start order.
     const rows = open ? [...g.agents].sort((x, y) => (y.state === "running") - (x.state === "running")) : [];
-    return [header, ...rows.map((a) => this.agentRow(t, a, now))];
+    const more = open && g.total > g.agents.length
+      ? [h_flex().id(`more-${g.id}`).h(24).flex_none().px(8).text_size(11).text_color(t.dim).items_center()
+          .child(`Showing ${g.agents.length} of ${g.total}`)]
+      : [];
+    return [header, ...rows.map((a) => this.agentRow(t, a, now)), ...more];
   }
 
   render() {
@@ -131,6 +136,12 @@ export default class AgentRuns extends View {
           .on_click(() => closeOverlay(props().overlay)).child("✕")))
       .when(Boolean(note), (el) => el.child(div().p(12).text_size(12).text_color(t.dim).child(note)))
       .child(v_flex().id("runs-list").flex_1().min_h(0).p(6).gap(1).overflow_y_scrollbar().mode("hover")
-        .children(data ? data.groups.flatMap((g, i) => this.group(t, g, i, data.now)) : []));
+        .children(data ? [
+          ...data.groups.flatMap((g, i) => this.group(t, g, i, data.now)),
+          ...(data.groupsTotal > data.groups.length
+            ? [h_flex().h(24).flex_none().px(8).text_size(11).text_color(t.dim).items_center()
+                .child(`${data.groupsTotal - data.groups.length} older runs not shown`)]
+            : []),
+        ] : []));
   }
 }

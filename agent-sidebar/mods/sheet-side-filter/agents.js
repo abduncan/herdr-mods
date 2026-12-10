@@ -14,7 +14,9 @@ export const FILTERS = [
   { id: "working", label: "Working" },
   { id: "idle", label: "Idle" },
 ];
-export const activeFilter = () => FILTERS.find(f => f.id === shared("agents.filter")) ?? FILTERS[0];
+let filterId = "all";
+export const activeFilter = () => FILTERS.find(f => f.id === filterId) ?? FILTERS[0];
+export function setFilter(id) { filterId = FILTERS.some(f => f.id === id) ? id : "all"; }
 
 // Keep the same title rules as the shipped Agents list.
 export const clean = s => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();

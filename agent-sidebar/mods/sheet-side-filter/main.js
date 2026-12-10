@@ -1,8 +1,9 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, keys, layout, openOverlay, props, run, setShared, spaces, theme, updates, window } from "herdr";
-import { AgentList, FILTERS, activeFilter, groupedBySpace } from "./agents.js";
+import { agents, checking, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
+import { AgentList, FILTERS, activeFilter, groupedBySpace, setFilter } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
+import { pickBinding } from "./shortcut.js";
 import { SpaceList } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
 
@@ -28,7 +29,7 @@ export default class SheetSide extends View {
 
   search(t, mac, width) {
     // Opens agent-search: agents by name and what was said in them. The palette is its last row.
-    const hint = formatShortcut(keys().find(k => k.section === "global" && k.action === "mod.open:agent-search")?.keys, mac);
+    const hint = formatShortcut(pickBinding(keys().filter(k => k.section === "global" && k.action === "mod.open:agent-search"), mac)?.keys, mac);
     return h_flex().id("sheet-search").h(28).flex_1().min_w(0).items_center().px(9).gap(8).rounded(7)
       .bg(t.hover).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground)).cursor_pointer()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => run("mod.open", { name: "agent-search" }))
@@ -150,10 +151,10 @@ export default class SheetSide extends View {
       const color = active ? t.foreground : !n ? t.dim : f.id === "blocked" ? t.blocked : f.id === "done" ? t.done : f.id === "working" ? t.working : t.muted;
       return h_flex().id(`sheet-filter-${f.id}`).h(22).px(5).gap(3).rounded(6).items_center().text_size(11).cursor_pointer()
         .when(active, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => { setShared("agents.filter", active ? "all" : f.id); cx.notify(); })
+        .on_click((_e, cx) => { setFilter(active ? "all" : f.id); cx.notify(); })
         .tooltip(f.label)
         .child(div().text_color(color).child(f.id === "blocked" ? "Needs" : f.label))
-        .child(div().text_color(t.dim).child(String(n)));
+        .when(f.id !== "all", el => el.child(div().text_color(t.dim).child(String(n))));
     }));
   }
 

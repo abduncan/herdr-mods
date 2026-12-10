@@ -22,7 +22,7 @@ By hand:
 
 1. Copy `<folder>/mods/*` into `~/.config/herdr-app/mods/`, and for the layout,
    `agent-sidebar/layouts/agent-sidebar.json` into `~/.config/herdr-app/layouts/`.
-2. Add the keys in `<folder>/keys.json` to `~/.config/herdr-app/keys.json` (⌘K opens agent-search).
+2. Add the keys in `<folder>/keys.json` to `~/.config/herdr-app/keys.json` (⌘K opens agent-search; Ctrl+Shift+K on Linux and Windows).
 3. Run `herdr-app check ~/.config/herdr-app/mods/<name>` for each mod.
 4. For the layout: `herdr-app do layout.switch '{"name":"agent-sidebar"}'`. `ctrl-shift-l` switches back.
 5. For claude-chrome: add the `"claude"` entry in `claude-chrome/programs.json` to

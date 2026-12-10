@@ -1,5 +1,6 @@
-# Searches what was said in Claude Code sessions: the user's and Claude's messages,
-# not tool output. Runs on the machine the agents are on (sent with `python3 -c`).
+// The agent-search Python helper, shipped inside the mod so a renamed folder still finds it.
+export const SEARCH_PY = String.raw`# Searches what was said in Claude Code sessions: the user's and Claude's messages,
+# not tool output. Runs on the machine the agents are on (sent with 'python3 -c').
 #   argv: <query> <pid,pid,...>
 # Prints JSON: { "<pid>": { "count": n, "hits": [{ts, role, before, match, after}] } }.
 # Reads ~/.claude; writes only its own text index in ~/.cache/herdr-agent-search,
@@ -13,6 +14,7 @@ BEFORE = 36     # characters of context before the match
 AFTER = 220     # and after
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 TAG = re.compile(r"</?[a-z][a-z0-9_-]*(?:\s[^>]*)?>")
+SID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 # User-role messages Claude Code writes itself, by how they start: who to show as saying them.
 SOURCES = (("<task-notification", "task"), ("<bash-input", "shell"), ("<bash-stdout", "shell"), ("<bash-stderr", "shell"))
 NOISE = ("<command-name>", "<local-command-", "<command-message>", "[Request interrupted",
@@ -92,9 +94,11 @@ def index(transcript, sid):
     with open(data) as f:
         for line in f:
             try:
-                out.append(json.loads(line))
+                row = json.loads(line)
             except ValueError:
-                pass
+                continue
+            if isinstance(row, list) and len(row) == 3 and isinstance(row[2], str):
+                out.append(row)
     return out
 
 
@@ -111,29 +115,34 @@ def search(query, pids):
     terms = [t for t in query.lower().split() if t]
     out = {}
     for pid in pids:
-        s = load(os.path.join(HOME, "sessions", "%s.json" % pid))
-        if not s:
-            continue
-        sid = s["sessionId"]
-        found = glob.glob(os.path.join(HOME, "projects", "*", sid + ".jsonl"))
-        if not found:
-            continue
-        msgs = index(found[0], sid)
-        if not terms:
-            out[pid] = {"count": 0, "hits": [], "messages": len(msgs)}
-            continue
-        count, hits = 0, []
-        for ts, role, text in reversed(msgs):
-            low = text.lower()
-            if not all(t in low for t in terms):
+        try:
+            s = load(os.path.join(HOME, "sessions", "%s.json" % pid))
+            if not isinstance(s, dict):
                 continue
-            count += 1
-            if len(hits) < HITS:
-                at = low.find(terms[0])
-                b, m, a = snippet(text, at, len(terms[0]))
-                hits.append({"ts": ts, "role": role, "before": b, "match": m, "after": a})
-        if count:
-            out[pid] = {"count": count, "hits": hits}
+            sid = s.get("sessionId")
+            if not isinstance(sid, str) or not SID.fullmatch(sid):
+                continue
+            found = glob.glob(os.path.join(HOME, "projects", "*", sid + ".jsonl"))
+            if not found:
+                continue
+            msgs = index(found[0], sid)
+            if not terms:
+                out[pid] = {"count": 0, "hits": [], "messages": len(msgs)}
+                continue
+            count, hits = 0, []
+            for ts, role, text in reversed(msgs):
+                low = text.lower()
+                if not all(t in low for t in terms):
+                    continue
+                count += 1
+                if len(hits) < HITS:
+                    at = low.find(terms[0])
+                    b, m, a = snippet(text, at, len(terms[0]))
+                    hits.append({"ts": ts, "role": role, "before": b, "match": m, "after": a})
+            if count:
+                out[pid] = {"count": count, "hits": hits}
+        except Exception:
+            continue
     return out
 
 
@@ -143,3 +152,4 @@ with open(os.path.join(CACHE, ".lock"), "w") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)  # two windows searching at once must not both append
     result = search(sys.argv[1], [p for p in sys.argv[2].split(",") if p.isdigit()])
 print(json.dumps({"agents": result, "ms": int((time.time() - start) * 1000)}))
+`;

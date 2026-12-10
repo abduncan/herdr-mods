@@ -38,7 +38,7 @@ An agent's title follows the sidebar's Agents list. It is the terminal title wit
 
 ## How it behaves
 
-- ⌘K opens it. It is also in the command palette as "Search agents and what was said" (also found by "find", "transcript", "conversation", "chat", "claude"). Running `mod.open` for it again closes it.
+- ⌘K opens it (Ctrl+Shift+K on Linux and Windows). It is also in the command palette as "Search agents and what was said" (also found by "find", "transcript", "conversation", "chat", "claude"). Running `mod.open` for it again closes it.
 - The box has the keyboard as soon as the popup opens.
 - Agent status, in a 14px slot: **working** is a 12px ring spinner in `working`, one turn every 900ms. **Blocked** is a 7px dot in `blocked`, plus "needs you" on agent rows. **Done** is a 7px dot in `done`. **Idle** is a 7px ring with a 1.5px border in `idle`.
 - Agents are sorted most urgent first (blocked, done, working, idle), then the most recently changed.
@@ -58,14 +58,14 @@ Files:
 
 - `mods/agent-search/mod.json`: `"place": "none"` (never docked), `"title": "Search agents"`, `"overlay": { "kind": "popup", "at": "top", "offset": 40, "width": 720, "height": 0.7 }`, and one palette entry: `{ "title": "Search agents and what was said", "command": "mod.open", "args": { "name": "agent-search" }, "words": "find transcript conversation chat claude" }`.
 - `mods/agent-search/main.js`: the view.
-- `mods/agent-search/search.py`: the transcript search, run on each agent's machine.
-- `keys.json`: `{ "global": { "cmd-k": "mod.open:agent-search" } }`.
+- `mods/agent-search/search-helper.js`: the transcript search, a Python script kept as `` export const SEARCH_PY = String.raw`…` ``, run on each agent's machine.
+- `keys.json`: `{ "global": { "cmd-k": "mod.open:agent-search", "ctrl-shift-k": "mod.open:agent-search" } }`.
 
-main.js imports `View`, `div`, `image`, `svg` from `gpui-kit`; `v_flex`, `h_flex`, `InputState`, `Input`, `ScrollHandle` from `gpui-base`; and `agents`, `appHome`, `checking`, `closeOverlay`, `exec`, `hc`, `keys`, `layoutOptions`, `props`, `readTextFile`, `run`, `shared`, `spaces`, `theme` from `herdr`.
+main.js imports `View`, `div`, `image`, `svg` from `gpui-kit`; `v_flex`, `h_flex`, `InputState`, `Input`, `ScrollHandle` from `gpui-base`; `agents`, `checking`, `closeOverlay`, `exec`, `hc`, `keys`, `layoutOptions`, `props`, `run`, `shared`, `spaces`, `theme`, `window` from `herdr`; and `SEARCH_PY` from `./search-helper.js`.
 
 - **Input.** `InputState.new({ placeholder })`. On `change`: reset the selection, then `cx.timer.after(160, …)` with a counter so only the last keystroke searches. On `submit`: open the selected row. `this.input.focus()` in `init`, and again after 600ms.
 - **Preset.** If `props().query` is a string, it fills the box. Another mod can open it with `openOverlay({ mod: "agent-search", props: { query } })`.
-- **On open**, skipped when `checking()`: read the helper with `readTextFile(`${appHome()}/mods/agent-search/search.py`)` and keep the text. For each agent with `program.key === "claude"` (or `app === "claude"`), run `hc(["get", address, "--json"])` and keep `foreground.pid`. Then run one search with the current query. An empty query brings the index up to date and returns no hits.
+- **On open**, skipped when `checking()`: take the helper's source from `import { SEARCH_PY } from "./search-helper.js"`. For each agent with `program.key === "claude"` (or `app === "claude"`), run `hc(["get", address, "--json"])` and keep `foreground.pid`. Then run one search with the current query. An empty query brings the index up to date and returns no hits.
 - **Search.** Group the Claude agents that have a pid by machine: the part of `address` before `/`, or null for this computer. Per machine, in parallel: `exec("python3", ["-I", "-c", source, query, "pid,pid,…"], { on: machine, timeout: 120000 })`. Its stdout is `{"agents": {"<pid>": {"count": n, "hits": [{ts, role, before, match, after}]}}, "ms": n}`. For every agent without a pid: `hc(["read", address, "--lines", "2000"])`, searched in JavaScript the same way (36 characters before, 260 after). All run under `Promise.allSettled`. An error shows only when nothing at all was found.
 - **Open a row.** `closeOverlay(props().overlay)`, then `run("space.select", { id })`, `run("pane.focus", { pane: agent.pane })` or `run("app.palette")`.
 - **Keys.** `on_key_down` on the root `v_flex`: `escape` closes; `down` and `up` move and call `cx.stop_propagation()`. A `ScrollHandle` with `track_scroll` on the list and `scroll_to_item(row index)`.
@@ -73,9 +73,9 @@ main.js imports `View`, `div`, `image`, `svg` from `gpui-kit`; `v_flex`, `h_flex
 - **Palette key hint.** The `keys()` entry with `section: "global"` and `action: "app.palette"`. `cmd`, `shift`, `alt`, `ctrl` become ⌘ ⇧ ⌥ ⌃; the key is upper-cased.
 - **Art.** The shipped `mods/workspace-chrome/search.svg`, `spinner.svg` (with `.spin(900)`) and `terminal.svg`. Program icons from `agent.program.icon`: `svg(...)` when `tint`, else `image(...)`.
 
-search.py uses only the Python standard library (`fcntl`, `glob`, `json`, `os`, `re`, `sys`, `time`). Arguments: `<query> <pid,pid,…>`.
+The helper uses only the Python standard library (`fcntl`, `glob`, `json`, `os`, `re`, `sys`, `time`). Arguments: `<query> <pid,pid,…>`.
 
-1. Read `~/.claude/sessions/<pid>.json` and take `sessionId`.
+1. Read `~/.claude/sessions/<pid>.json` and take `sessionId`. Skip the pid unless the record is an object and `sessionId` matches `[A-Za-z0-9_-]{1,128}`. Each pid's work runs in its own `try`, so one broken session or cache file drops only that agent, and cache lines that aren't `[ts, role, text]` are ignored.
 2. The transcript is the first match of `~/.claude/projects/*/<sessionId>.jsonl`.
 3. The index lives in `~/.cache/herdr-agent-search/v3/`: `<sessionId>.jsonl` holds one `[timestamp, role, text]` per message, and `<sessionId>.pos` holds the byte offset read so far. Each run reads only the complete new lines past the offset. If the transcript is now shorter than the offset, or the index file is missing, it starts over.
 4. Lines without `"type":"user"` or `"type":"assistant"` are skipped unparsed, and so are lines with `"tool_result"` but no `"type":"text"`.
@@ -92,22 +92,22 @@ search.py uses only the Python standard library (`fcntl`, `glob`, `json`, `os`, 
 - The first search after opening takes about 2 s while it indexes. Later ones take about 50 ms. On first index, a large transcript is read into memory whole.
 - The index is never pruned: one `.jsonl` and one `.pos` per session ever searched. Deleting `~/.cache/herdr-agent-search` resets it. Changing `v3` in the path forces a full rebuild.
 - `herdr-app check` passes but prints a warning about a stranded `cx.timer.after`. It comes from the 600ms refocus, set before the `checking()` guard. It is harmless.
-- The helper's path is fixed: `${appHome()}/mods/agent-search/search.py`. Installed under another name, change that path. If the file is missing, the popup shows "Indexing…" forever with no error.
-- The helper is read once on this computer and sent as `python3 -I -c <source>`. Other machines need `python3`, not the mod. `-I` keeps the person's Python environment and current folder out of it.
+- The Python lives in a JS module imported relatively, so the mod keeps working if its folder is renamed. The module is a `String.raw` template: the Python must contain no backtick and no `${`. Renamed, the palette entry in `mod.json`, the `keys.json` actions and the sidebar's `mod.open` call still name `agent-search`: change those.
+- The helper is sent from this computer as `python3 -I -c <source>`. Other machines need `python3`, not the mod. `-I` keeps the person's Python environment and current folder out of it.
 - `fcntl` makes the helper Unix-only: macOS and Linux.
 - The pid is `foreground.pid` from `hc get <address> --json`. It must be Claude Code's own process. If Claude Code was started through a wrapper that stays in the foreground, that pid has no session file, so the agent gets neither transcript nor screen results.
 - Pids are looked up once each time the popup opens.
 - The highlight is `theme().accent + "40"`, which assumes `accent` is `#rrggbb`.
 - The icons are the shipped `workspace-chrome` mod's. If a Herdr update renames them, they draw blank.
 - `"at": "top"` and `"offset": 40` in the overlay are copied from the shipped `picker` mod's `mod.json`. They are not in `herdr.d.ts`.
-- `cmd-k` is bound in `global`. A `terminal` section that binds `cmd-k` wins while a terminal has focus. When merging `keys.json`, ask before replacing a `cmd-k` the person already uses.
+- `cmd-k` (macOS) and `ctrl-shift-k` (Linux, Windows) are bound in `global`. Plain `ctrl-k` is left alone: shells use it. A `terminal` section that binds either key wins while a terminal has focus. When merging `keys.json`, ask before replacing a key the person already uses.
 - Each search runs `hc read` on every agent that isn't Claude Code. There is no cap on how many.
 - Limits: 6 spaces, 8 agents and 3 hits per agent with a query; 50 agents with the box empty, with no "more" row past 50; 2000 screen lines; a 120 s helper timeout.
 
 ## Done when
 
 - `herdr-app check` on `mods/agent-search` passes. The `cx.timer.after` warning is fine.
-- ⌘K opens a 720px popup near the top, with the cursor in the box. Esc closes it.
+- ⌘K (Ctrl+Shift+K on Linux and Windows) opens a 720px popup near the top, with the cursor in the box. Esc closes it.
 - With the box empty, "All agents" lists the open agents, blocked ones first, with the same status marks as the sidebar.
 - Typing part of a space's name, folder or branch lists it under Spaces. Enter shows that space, as a sidebar click would.
 - Typing an agent's name lists it under Agents. Enter focuses its pane.

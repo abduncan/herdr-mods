@@ -37,8 +37,9 @@ then the fold button.
   `foreground` text. Herdr's logo (`frame/welcome/herdr.png`) at 16px with 4px
   corners, then "Search agents" at 12.5px, truncated. At the right, in 11px, the
   key bound to `mod.open:agent-search` in the `global` section of keys.json
-  ("⌘K" on macOS). The key shows only when one is bound and the sidebar is at
-  least 210px wide. Herdr's box read "Search or run" and showed the palette key.
+  ("⌘K" on macOS, "Ctrl ⇧ K" elsewhere). With several bound, macOS shows the
+  one using ⌘ and other systems the one without it. The key shows only when one
+  is bound and the sidebar is at least 210px wide. Herdr's box read "Search or run" and showed the palette key.
 - **Fold button.** 26px square, 7px corners, the `sidebar` icon at 15px in
   `dim`. On hover: `hover` background, `foreground`. Tooltip "Fold sidebar", or
   "Hide sidebar" when the Sidebar button option is Hide.
@@ -110,7 +111,7 @@ Priority, `layers` for Grouped by space.
 least one agent. 10px side padding, 4px bottom padding, 1px gaps; it wraps when
 the sidebar is narrow. Five chips: All, Needs, Done, Working, Idle. Each chip is
 22px tall, 5px side padding, 3px gap, 6px corners, 11px text: the label, then
-its count in `dim`. The label is `foreground` on a `selected` background for the
+its count in `dim` (All shows no count, which keeps the row on one line). The label is `foreground` on a `selected` background for the
 chosen chip. Otherwise it is `dim` when the count is 0, else Needs `blocked`,
 Done `done`, Working `working`, All and Idle `muted`. Hover shows `hover`.
 Tooltips give the full names ("Needs you").
@@ -178,8 +179,8 @@ to reorder it within its machine.
 - Click a chip to show only the agents in that state. An agent's state is the
   most urgent of its own and its helpers'. Click the chosen chip again, or All,
   to show everything.
-- The choice is saved in the shared value `agents.filter`. It survives restarts
-  and layout switches.
+- The choice is kept in memory. It survives layout switches; a restart (or a
+  reload of the mod) goes back to All.
 - Counts count the list's top-level rows. A helper that is itself an agent
   counts with its parent, not on its own, unless it is pinned.
 - The focused agent always stays in the list. Looking at a done agent turns it
@@ -213,9 +214,9 @@ Letter) and Helpers (Show, Folded).
 The folder:
 - `layouts/agent-sidebar.json`
 - `mods/sheet-side-filter/`: `mod.json`, `main.js`, `sidebar.js`, `spaces.js`,
-  `agents.js`, `menus.js`
+  `agents.js`, `menus.js`, `shortcut.js`
 - `mods/agent-search/` and `mods/agent-runs/`: bundled. Each has its own recipe.
-- `keys.json`: `{ "global": { "cmd-k": "mod.open:agent-search" } }`
+- `keys.json`: `{ "global": { "cmd-k": "mod.open:agent-search", "ctrl-shift-k": "mod.open:agent-search" } }`
 
 **Quickest path** on Herdr 0.1.20:
 ```sh
@@ -264,22 +265,25 @@ picks the role:
   220 × 320 and 216 × 260).
 
 Changes from Herdr's `sheet-side` (`menus.js`, `sidebar.js` and `mod.json` are
-unchanged):
+unchanged; `shortcut.js` is new):
 - `main.js`
-  - `search()`: the hint is the `global` key whose action is
-    `mod.open:agent-search`; the click runs
+  - `search()`: the hint is `pickBinding()` (from `shortcut.js`) over the
+    `global` keys whose action is `mod.open:agent-search`: on macOS the first
+    using `cmd`, `super`, `win`, `platform` or `secondary`, elsewhere the first
+    using none of `cmd`, `super`, `win`, `platform`, else the first one; the click runs
     `run("mod.open", { name: "agent-search" })`; the label is "Search agents".
   - `openAll()`: the "Expand all" / "Collapse all" button. It calls
     `spaces.setOpen([])` or `setOpen(allSpaces.map(s => s.id))`.
   - The Spaces heading holds `openAll` and "+" in an `h_flex` with 2px gaps.
-  - `filterChips()`: chip clicks run
-    `setShared("agents.filter", active ? "all" : f.id)`.
+  - `filterChips()`: chip clicks run `setFilter(active ? "all" : f.id)`.
+    The count is left off the All chip.
   - `agentList()` computes `rows` first (that fills `counts`), then draws the
     chips and the empty line.
   - The footer's machines popup names `sheet-side-filter`.
 - `agents.js`
   - Exports `FILTERS` (`all`, `blocked`, `done`, `working`, `idle`) and
-    `activeFilter()`, which reads `shared("agents.filter")`, default All. Also
+    `activeFilter()` and `setFilter(id)` over a module-level
+    `let filterId = "all"`. Also
     exports `clean`, `appIcon` and `mark` for `spaces.js`.
   - `rows()`: the filter is `all` on the rail. It sets
     `this.counts = { all, blocked, done, working, idle }` from the top-level
@@ -315,7 +319,7 @@ unchanged):
 
 **Saved state.** `localStorage`: `spaces.open` (new), `machines.folded`,
 `machines.reconnecting`, `idle.open`, `helpers.folded`, `agents.changed`,
-`agents.pendingPins`. Shared: `agents.filter` (new), `agents.sort`,
+`agents.pendingPins`. Shared: `agents.sort`,
 `space.colors`, `["sidebar.width", <layout>]`.
 
 **Theme tokens:** `chrome`, `background`, `foreground`, `muted`, `dim`, `hover`,
@@ -371,14 +375,16 @@ unchanged):
   the layout's four blocks and its two self-opening `openOverlay` calls
   (`main.js` footer, `spaces.js` `menu()`). Renaming `agent-search` or
   `agent-runs` means changing `main.js`, `agents.js`, `keys.json`, their
-  `mod.json` palette entries and their own `readTextFile` paths.
+  `mod.json` palette entries.
 - **Keep `cloned_from`.** `rememberWidth` reads it to take main's saved
   sidebar width the first time.
-- **Keys.** `cmd-k` is a macOS key. Elsewhere, bind your own key to
-  `mod.open:agent-search` in `global`. The box's hint only looks in `global`,
-  so a key in a `layout:` section works but shows no hint.
-- **The filter sticks.** `agents.filter` is saved. A person who leaves
-  "Working" on sees fewer agents after a restart.
+- **Keys.** `cmd-k` is for macOS and `ctrl-shift-k` for Linux and Windows;
+  plain `ctrl-k` is left to shells. Both are bound everywhere, so on macOS
+  `ctrl-shift-k` also opens search. The box's hint only looks in `global`, so a
+  key in a `layout:` section works but shows no hint.
+- **The filter resets.** It lives in memory on purpose: a saved filter left on
+  "Working" hid agents after a restart with nothing saying why. Older builds
+  saved it in `shared("agents.filter")`; that value is now ignored.
 - **Counts can differ.** The heading counts every agent; All counts top-level
   rows, so helpers that are agents show in the heading only.
 - **Fresh storage.** `localStorage` belongs to this mod, so open spaces,
@@ -401,8 +407,8 @@ unchanged):
   and `mods/agent-runs`.
 - `herdr-app do layout.switch '{"name":"agent-sidebar"}'` shows Herdr's main
   window, with this sidebar.
-- The top of the sidebar reads "Search agents", with "⌘K" at the right when the
-  sidebar is 210px or wider. Clicking it, or pressing ⌘K, opens the agent
+- The top of the sidebar reads "Search agents", with "⌘K" ("Ctrl ⇧ K" on Linux
+  and Windows) at the right when the sidebar is 210px or wider. Clicking it, or pressing ⌘K, opens the agent
   search popup; pressing ⌘K again closes it.
 - Each space row has a right chevron, and the Spaces heading has "Expand all".
   Clicking a chevron lists that space's terminals under it without selecting
@@ -415,9 +421,9 @@ unchanged):
 - "Expand all" opens every space and turns into "Collapse all". After a
   restart, the same spaces are open.
 - With agents running, the chips read All, Needs, Done, Working and Idle, with
-  counts that add up to All. Clicking Working leaves only working agents, plus
-  the focused one. Clicking it again shows all. After a restart, the chosen
-  filter is still on.
+  counts on all but All. Clicking Working leaves only working agents, plus
+  the focused one. Clicking it again shows all. After a restart, All is
+  chosen again.
 - A filter that matches nothing shows `Nothing under "<name>" right now.`
 - Hovering a Claude Code row shows the layers button. Clicking it opens a
   480 × 520 Sub-agents window for that agent. Other programs' rows show no
