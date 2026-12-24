@@ -123,7 +123,7 @@ export default class SheetSide extends View {
     }
     return v_flex().size_full().min_h(0).text_size(13)
       .on_window_mouse_move((e, cx) => {
-        if (e.pressed_button !== "left") this.cancelSpaceDrag(cx);
+        if (e.pressed_button !== "left") { this.cancelSpaceDrag(cx); this.spaces.cancelDrag(cx); }
       })
       .when(searchRow, el => el.child(h_flex().flex_none().px(8).child(this.search(t, mac, width))))
       .child(this.heading(t, narrow ? "" : "Spaces").mt(1).mx(narrow ? 0 : 8)
@@ -139,6 +139,13 @@ export default class SheetSide extends View {
           cx.notify();
         })
         .on_mouse_up("left", (_e, cx) => this.cancelSpaceDrag(cx))
+        // A session drag follows the pointer anywhere in the window; it lands only over this list.
+        .on_window_mouse_move((e, cx) => {
+          if (e.pressed_button !== "left" || !this.spaces.drag) return;
+          const at = e.local_position, box = e.bounds;
+          this.spaces.dragMove(e, at.x >= 0 && at.y >= 0 && at.x < box.width && at.y < box.height, cx);
+        })
+        .on_window_mouse_up("left", (_e, cx) => this.spaces.endDrag(cx))
         .children(spaceRows));
   }
 

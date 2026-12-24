@@ -7,7 +7,7 @@ build: its `RECIPE.md` describes it, and `preview.png` shows it.
 |---|---|---|
 | [`agent-search/`](agent-search/) | mod | ⌘K search across spaces by name, agents by name, and what was said in every open Claude Code agent. Enter opens the space or agent. |
 | [`agent-runs/`](agent-runs/) | mod | A floating window that lists one Claude Code agent's sub-agents and workflows, with the model each runs on. |
-| [`agent-sidebar/`](agent-sidebar/) | layout | Herdr's `main` layout with a sidebar that adds: spaces that expand to list their sessions, status filter chips on Agents, a search box that opens agent-search, and a sub-agents button on Claude rows. Ships agent-search and agent-runs. |
+| [`agent-sidebar/`](agent-sidebar/) | layout | Herdr's `main` layout with a sidebar that adds: spaces that expand to list their sessions (drag a session onto another space to move it there), status filter chips on Agents, a search box that opens agent-search, and a sub-agents button on Claude rows. Ships agent-search and agent-runs. |
 | [`claude-chrome/`](claude-chrome/) | config | Claude Code in the "Start an agent" menu starts as `claude --chrome`, so its agents have the Claude in Chrome browser tools. |
 | [`reopen-tab/`](reopen-tab/) | mod | ⌘⇧T reopens the last closed tab in its space, with its name, position and panes in their folders. Claude Code panes resume their conversation. |
 | [`agents-view/`](agents-view/) | mods | An Agents sidebar that nests each agent's helpers as a tree (terminals it started, Claude Code sub-agents and background shells, Codex sub-agents) with model and effort, plus a window to read a helper's output. Also a notice mod that leads with the task name. |
@@ -43,6 +43,8 @@ By hand:
   `~/.codex` (read-only).
 - reopen-tab runs `hc get` and reads `~/.claude/sessions/` to find each Claude Code
   session, and keeps the last 20 closed tabs in its own storage.
+- The sidebar moves a dragged session with `terminal.park`, then `hc label` (its
+  `herdr.space` and `herdr.tab` labels) on the session's own machine.
 - Nothing uses the network.
 - Claude Code's record formats are internal, so a Claude Code update can break both.
 

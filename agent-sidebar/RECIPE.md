@@ -3,7 +3,8 @@
 Herdr's default window (`main`) with a sidebar made for watching many agents.
 A search box at the top opens agent search (⌘K). Each space has a chevron that
 unfolds it into its sessions: every terminal in its tabs, the helpers each agent
-started under it, and a live status mark on each. "Expand all" opens every space
+started under it, and a live status mark on each. Drag a session onto another
+space to move it there. "Expand all" opens every space
 at once. The Agents list gets filter chips (All, Needs, Done, Working, Idle) with
 counts. Hovering a Claude Code agent shows a button that opens its sub-agents
 window. Everything else, from the tab bar to the panes and the Files and Changes
@@ -170,6 +171,17 @@ to reorder it within its machine.
   space and tab. A tab-only row runs `tab.select`.
 - Click a helper: `pane.focus` with its terminal if it has a pane, else
   `terminal.peek`.
+- **New: drag a session to another space.** Press a session row and move 5px:
+  the row fades to 45% and the rows show the grabbing cursor. Over another space
+  on the same machine (its row or any of its sessions), that space's row gets a
+  `hover` background, a 1px `accent` ring with 7px corners, its name in
+  `foreground`, and "Move here" in 11.5px `accent` where its git tail was. Its own
+  space and other machines' spaces don't light up. Releasing there moves the
+  session into a new tab of that space and opens that space; releasing anywhere
+  else cancels. The tab keeps its name when the session was its only pane, and
+  the pane keeps its name. Moving the session you are in takes you with it.
+  Moving a space's last session closes that space (Herdr has no empty spaces).
+  Mod panes, empty tabs and helpers don't drag.
 - Sessions update live as panes open and close and titles, folders and
   statuses change.
 - Helpers in an open space always show. The Helpers option and helper folds in
@@ -306,6 +318,22 @@ unchanged; `shortcut.js` is new):
     propagation), and `grouped()`, which wraps an open space's row and sessions
     in one `v_flex`. The list scrolls to the shown space by child index, so
     each space must stay one child.
+  - Session drag: `this.drag` (terminal, pane, source space and machine, tab and
+    pane names, start point, `moved`), `this.dropOn` (target space id),
+    `this.moving` (terminals in flight). A session row's mouse-down starts it;
+    the list's `on_window_mouse_move` starts the drag past 5px and clears the
+    target outside the list; space, session and helper rows' `on_mouse_move`
+    set the target (`canDrop`: another space, same machine); the list's
+    `on_window_mouse_up` drops. `justDragged` keeps the release from also
+    clicking.
+  - `moveSession()`: Herdr has no "move tab to space" command, and a terminal
+    without a pane shows wherever its `herdr.space` / `herdr.tab` labels say.
+    So: `terminal.park` (pane goes, terminal keeps running, labels cleared);
+    poll `hc get` until `herdr.space` is gone; `hc label <t> herdr.space=<target>
+    herdr.tab=<new tb id>` (ids local to the machine); wait for the pane in that
+    tab; then `tab.rename` / `pane.rename` / `pane.focus` as above. If anything
+    fails after the park, it is labelled back into its old space (or kept as a
+    tab) and a `notify` error says why.
   - The space menu popup names `sheet-side-filter`.
 
 **`herdr` used:** `agents`, `terminals`, `panes`, `spaces`, `machines`,
@@ -416,6 +444,9 @@ unchanged; `shortcut.js` is new):
 - A shell session shows the terminal icon, its title and "· <folder>". An agent
   session shows its status mark, and the mark changes when the agent's status
   does. Clicking a session focuses that pane, in another space too.
+- Drag a shell session from an open space onto another space's row. The row
+  shows the accent ring and "Move here"; on release the session appears in a new
+  tab there, with the same scrollback, and the target space opens.
 - Start a helper from an agent (`hc run`). It appears under that agent's session
   with its own mark. Clicking it peeks at it.
 - "Expand all" opens every space and turns into "Collapse all". After a
