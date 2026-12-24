@@ -1,11 +1,12 @@
 // Workspace spaces adapted from Herdr's shipped spaces mod. Worktrees sit under their checkout,
 // grouped by machine when more than one is known. After a space's name, the repo
 // its first terminal is in now, only where unusual: branch, ahead/behind. Agent state lives in the agents list, not here. Click to
-// switch, right-click for its menu, drag to reorder.
+// switch, right-click for its menu, drag to reorder. Drag a session from an open space onto
+// another space on the same machine to move it there, in a tab of its own.
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, machines, panes, agents, terminals, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
+import { spaces, machines, panes, agents, terminals, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions, notify } from "herdr";
 import { appIcon, clean, mark } from "./agents.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
@@ -51,6 +52,15 @@ const FALLBACK = 60000;
 // run out of the app's open files (256 when started from the Dock on macOS) or
 // past a machine core's 16 running execs, and those spaces wait for FALLBACK.
 const AT_ONCE = 6;
+// A press becomes a session drag once the pointer has gone this far, so a click still focuses.
+const DRAG_START = 5;
+// How long a move waits for Herdr to take the pane away, then to show it in its new space.
+const MOVE_WAIT = 8000;
+
+// A tab id Herdr hasn't seen: a terminal labelled with it gets a new tab.
+const newTabId = () => "tb" + Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+// Labels use ids local to the terminal's machine; the app shows remote ones as "<machine>/<id>".
+const localId = (id, machine) => machine && id.startsWith(`${machine}/`) ? id.slice(machine.length + 1) : id;
 
 // Both runs, finished: a place isn't done while one of its runs still holds a slot.
 async function both(a, b) {
@@ -121,6 +131,10 @@ export class SpaceList {
     this.born = {};
     this.pressed = null;
     this.over = null;
+    this.drag = null; // a session being dragged: where it is now, and whether it has moved yet
+    this.dropOn = null; // the space a session drag would land in
+    this.justDragged = false; // the release that ends a drag isn't a click
+    this.moving = new Set(); // terminals on their way to another space
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
     this.machinesLoaded = false;
@@ -364,6 +378,119 @@ export class SpaceList {
     cx.notify();
   }
 
+  // --- Moving a session to another space ---
+  // Herdr has no "move tab to space" command. A terminal goes wherever its herdr.space and
+  // herdr.tab labels say once it has no pane, so a move is: take its pane away
+  // (terminal.park; it keeps running), then label it with the target space and a new tab.
+  // Its scrollback, its program and any helpers it started come along.
+
+  dragging() {
+    return Boolean(this.drag?.moved);
+  }
+
+  // Another space on the same machine: terminals can't cross machines.
+  canDrop(w) {
+    const d = this.drag;
+    return Boolean(d?.moved) && w.id !== d.space && (w.machine ?? null) === d.machine;
+  }
+
+  // The pointer is over a space's row or one of its sessions.
+  dragOver(w, cx) {
+    if (!this.drag?.moved) return;
+    const on = this.canDrop(w) ? w.id : null;
+    if (this.dropOn !== on) { this.dropOn = on; cx.notify(); }
+  }
+
+  // Every move in the window while the left button is down (the list reports them).
+  dragMove(e, inside, cx) {
+    const d = this.drag;
+    if (!d) return;
+    if (!d.moved) {
+      if (Math.hypot(e.position.x - d.start.x, e.position.y - d.start.y) < DRAG_START) return;
+      d.moved = true;
+      cx.notify();
+    }
+    if (!inside && this.dropOn !== null) { this.dropOn = null; cx.notify(); }
+  }
+
+  cancelDrag(cx) {
+    if (!this.drag) return;
+    if (this.drag.moved) this.justDragged = true;
+    this.drag = this.dropOn = null;
+    cx.notify();
+  }
+
+  // The left button came up anywhere in the window.
+  endDrag(cx) {
+    const d = this.drag, on = this.dropOn;
+    if (!d) return;
+    const target = d.moved && on ? spaces().find(s => s.id === on) : null;
+    this.cancelDrag(cx);
+    if (target) this.moveSession(d, target, cx);
+  }
+
+  async waitFor(cx, test) {
+    const until = Date.now() + MOVE_WAIT;
+    for (;;) {
+      const found = await test();
+      if (found) return found;
+      if (Date.now() > until) return null;
+      await cx.sleep(150);
+    }
+  }
+
+  async labels(terminal) {
+    const r = await hc(["get", terminal, "--json"]);
+    if (r.code !== 0) throw new Error(r.stderr.trim() || `${terminal} isn't running.`);
+    return JSON.parse(r.stdout).labels ?? {};
+  }
+
+  // Show `terminal` in a new tab of the space with app id `spaceId` on `machine`; resolves to its pane.
+  async adopt(cx, terminal, spaceId, machine) {
+    const tab = newTabId();
+    const r = await hc(["label", terminal, `herdr.space=${localId(spaceId, machine)}`, `herdr.tab=${tab}`]);
+    if (r.code !== 0) throw new Error(r.stderr.trim() || "Herdr couldn't label it.");
+    const tabId = machine ? `${machine}/${tab}` : tab;
+    const pane = await this.waitFor(cx, () => panes().find(p => p.terminal === terminal && p.tab === tabId));
+    if (!pane) throw new Error("It didn't show up there.");
+    return { pane, tabId };
+  }
+
+  moveSession(d, w, cx) {
+    if (this.moving.has(d.terminal)) return;
+    this.moving.add(d.terminal);
+    // Open the target so the session is seen landing.
+    if (!this.open.has(w.id)) { this.open.add(w.id); this.save("spaces.open", [...this.open]); }
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let sent = false;
+      try {
+        // Still where it was dragged from?
+        const now = panes().find(p => p.pane === d.pane);
+        if (!now || now.terminal !== d.terminal) throw new Error("It moved or closed meanwhile.");
+        run("terminal.park", { terminal: d.terminal });
+        sent = true;
+        // Park finishes in the background; the core drops the space label when it has.
+        const parked = await this.waitFor(cx, async () => !(await this.labels(d.terminal))["herdr.space"]);
+        if (!parked) throw new Error("Herdr didn't let go of its pane.");
+        const { pane, tabId } = await this.adopt(cx, d.terminal, w.id, d.machine);
+        if (d.tabName) run("tab.rename", { id: tabId, name: d.tabName });
+        if (d.paneName) run("pane.rename", { pane: pane.pane, name: d.paneName });
+        // Moving the session you're in takes you with it.
+        if (d.focused) run("pane.focus", { pane: pane.pane });
+      } catch (e) {
+        // Parked but not placed: it's running with no pane. Put it back in its old space
+        // (Herdr makes the space again if it was the last session there).
+        const loose = sent && !(await this.labels(d.terminal).catch(() => ({ "herdr.space": "gone" })))["herdr.space"];
+        if (loose) await this.adopt(cx, d.terminal, d.space, d.machine).catch(() => run("terminal.keep", { terminal: d.terminal, place: "tab" }));
+        notify({ title: `Couldn't move ${d.title}`, body: String(e?.message ?? e), level: "error" });
+      } finally {
+        this.moving.delete(d.terminal);
+        cx.notify();
+      }
+    });
+  }
+
   // What the open spaces list, read once per draw: panes, the agent in each pane, and the
   // helpers (sub-agents) each terminal started.
   sessionContext() {
@@ -407,6 +534,7 @@ export class SpaceList {
       const pic = appIcon(k.program, 13, t);
       return h_flex().id(`space-helper-${w.id}-${k.address}`).h(24).flex_none().pl(8 + lead + 14 * s.depth).pr(8).gap(7)
         .items_center().rounded(7).text_size(12).cursor_pointer().hover(st => st.bg(t.hover))
+        .on_mouse_move((_e, cx) => this.dragOver(w, cx))
         .on_click(() => run(ctx.listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
         .tooltip(`Helper · ${k.address}`)
         .child(mark(t, status, true))
@@ -425,11 +553,32 @@ export class SpaceList {
     const detail = shell && where && where !== title ? where : null;
     const tabLabel = tabs > 1 || tab.named ? (tab.named ? tab.name : `tab ${tab.name}`) : null;
     const strong = focusedHere || status === "blocked" || status === "done";
+    // A terminal can be dragged to another space; a mod pane or an empty tab can't.
+    const movable = Boolean(p?.terminal) && !p.mod;
+    const lifted = movable && this.drag?.moved && this.drag.pane === p.pane;
+    const moving = movable && this.moving.has(p.terminal);
     return h_flex().id(`space-session-${w.id}-${p?.pane ?? tab.id}`).h(26).flex_none().pl(8 + lead).pr(8).gap(9)
-      .items_center().rounded(7).text_size(12.5).cursor_pointer()
+      .items_center().rounded(7).text_size(12.5)
+      .when(this.dragging(), el => el.cursor_grabbing()).when(!this.dragging(), el => el.cursor_pointer())
       .when(focusedHere, el => el.bg(t.hover)).hover(st => st.bg(t.hover))
-      .on_click(() => p?.terminal ? run("pane.focus", { pane: p.pane }) : run("tab.select", { id: tab.id }))
-      .tooltip([title, detail, tabLabel ?? `tab ${tab.name}`, a?.program?.name].filter(Boolean).join(" · "))
+      .when(lifted || moving, el => el.opacity(0.45))
+      .when(movable, el => el.on_mouse_down("left", (e, cx) => {
+        cx.stop_propagation();
+        this.justDragged = false;
+        this.drag = {
+          terminal: p.terminal, pane: p.pane, space: w.id, machine: w.machine ?? null, title,
+          // A tab's name goes with its only session; a split leaves its tab behind.
+          tabName: tab.named && !s.many ? tab.name : null, paneName: p.name ?? null,
+          focused: focusedHere, start: e.position, moved: false,
+        };
+      }))
+      .on_mouse_move((_e, cx) => this.dragOver(w, cx))
+      .on_click(() => {
+        if (this.justDragged || this.drag?.moved) { this.justDragged = false; return; }
+        p?.terminal ? run("pane.focus", { pane: p.pane }) : run("tab.select", { id: tab.id });
+      })
+      .when(!this.dragging(), el => el.tooltip([title, detail, tabLabel ?? `tab ${tab.name}`, a?.program?.name].filter(Boolean).join(" · ")
+        + (movable ? "\nDrag onto another space to move it there" : "")))
       .child(h_flex().w(15).flex_none().items_center().justify_center()
         .child(a || status ? mark(t, status, true) : svg("mods/workspace-chrome/terminal.svg").size(12).text_color(t.dim)))
       .child(h_flex().flex_1().min_w(0).gap(5).items_center()
@@ -631,6 +780,7 @@ export class SpaceList {
       .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11));
     const emoji = EMOJI.exec(w.name)?.[0];
     const letters = lettersOn();
+    const dropHere = this.dragging() && this.dropOn === w.id;
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -641,6 +791,11 @@ export class SpaceList {
       .rounded(7)
       .when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+      .when(this.dragging(), (el) => el.cursor_grabbing())
+      // Where a dragged session lands: an accent ring, and "Move here" in place of the git tail.
+      .when(dropHere, (el) => el.bg(t.hover).child(
+        div().absolute().top(0).bottom(0).left(0).right(0).rounded(7).border_1().border_color(t.accent),
+      ))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
         div().absolute().left(0).right(0).h(2).bg(t.accent)
@@ -652,6 +807,7 @@ export class SpaceList {
         this.over = w.id;
       })
       .on_mouse_move((_e, cx) => {
+        this.dragOver(w, cx);
         if (this.pressed === null) return;
         const source = sp.find(s => s.id === this.pressed);
         const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
@@ -682,8 +838,9 @@ export class SpaceList {
           .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
           .when(!tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()
             .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
-          .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
+          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on || dropHere ? t.foreground : t.muted).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
+          .child(dropHere ? h_flex().flex_1().justify_end().text_size(11.5).text_color(t.accent).child("Move here")
+            : g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
       );
   }
 
